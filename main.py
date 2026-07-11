@@ -22,8 +22,8 @@ class ExtractRequest(BaseModel):
 
 # Configure the client to route directly through AIPipe's server proxy
 client = OpenAI(
-    base_url="https://aipipe.org/openai/v1",  # Points requests to AIPipe
-    api_key=os.environ.get("AIPIPE_TOKEN")    # Your secret AIPipe Token
+    base_url="https://aipipe.org/openai/v1",
+    api_key=os.environ.get("AIPIPE_TOKEN")
 )
 
 @app.post("/dynamic-extract")
@@ -39,31 +39,41 @@ async def dynamic_extract(payload: ExtractRequest):
             "   - 'integer': Return a raw JSON number without decimals\n"
             "   - 'float': Return a raw JSON number with decimals\n"
             "   - 'date': Return the date formatted STRICTLY as YYYY-MM-DD\n"
-            "   - 'time': Return the time formatted STRICTLY as HH:MM (24-hour format, e.g., '08:15')\n"
+            "   - 'time': Return the time formatted STRICTLY as HH:MM\n"
             "4. If a value cannot be found or extracted from the text, assign it a JSON null value.\n"
             "5. Return ONLY the raw JSON block."
         )
 
         user_content = f"Text to extract from: {payload.text}\nRequested Schema Format: {json.dumps(payload.schema)}"
 
-        # Make an OpenAI-compatible call through AIPipe 
-        # Using gpt-4o-mini as a robust, cheap option supported by standard proxies
         response = client.chat.completions.create(
             model="gpt-4o-mini",
             messages=[
                 {"role": "system", "content": system_instruction},
                 {"role": "user", "content": user_content}
             ],
-            response_format={"type": "json_object"} # Forces strict JSON format
+            response_format={"type": "json_object"}
         )
 
-        # Extract content text safely
         output_text = response.choices[0].message.content
         extracted_json = json.loads(output_text.strip())
         
+        # --- FAIL-SAFE FIX FOR TIME FIELDS ---
+        # Look through all extracted keys to see if any contain a timestamp
+        for key, value in extracted_json.items():
+            if isinstance(value, str):
+                # Case 1: Model returned an ISO format like '2026-03-10T08:15:00'
+                if "T" in value and ":" in value:
+                    time_part = value.split("T")[1]  # Extracts '08:15:00'
+                    extracted_json[key] = time_part[:5]  # Trims down to '08:15'
+                
+                # Case 2: Model returned seconds like '08:15:00' without the date
+                elif "time" in key.lower() and len(value) > 5 and ":" in value:
+                    extracted_json[key] = value[:5]  # Trims down to '08:15'
+        # -------------------------------------
+
         return extracted_json
 
     except Exception as e:
-        # Fallback dictionary of null values matching keys if an extraction step breaks
         fallback = {key: None for key in payload.schema.keys()}
         return fallback
