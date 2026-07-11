@@ -3,11 +3,11 @@ import json
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-import google.generativeai as genai
+from openai import OpenAI
 
 app = FastAPI()
 
-# Rule 4: Enable CORS for the automated grader
+# Enable CORS for the automated grader
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -16,19 +16,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Define the exact Input request schema specified in the image
 class ExtractRequest(BaseModel):
     text: str
-    schema: dict  # Dynamic key-value pairs (e.g., {"quantity": "integer"})
+    schema: dict
 
-# Setup Gemini API (Ensure GEMINI_API_KEY environment variable is set on your host)
-genai.configure(api_key=os.environ.get("GEMINI_API_KEY"))
-model = genai.GenerativeModel('gemini-1.5-flash')
+# Configure the client to route directly through AIPipe's server proxy
+client = OpenAI(
+    base_url="https://aipipe.org/openai/v1",  # Points requests to AIPipe
+    api_key=os.environ.get("AIPIPE_TOKEN")    # Your secret AIPipe Token
+)
 
 @app.post("/dynamic-extract")
 async def dynamic_extract(payload: ExtractRequest):
     try:
-        # Construct explicit system rules to enforce the grading rules
         system_instruction = (
             "You are a strict data extraction system. Extract structured data from the text based on the provided JSON schema.\n\n"
             "CRITICAL RULES:\n"
@@ -40,23 +40,29 @@ async def dynamic_extract(payload: ExtractRequest):
             "   - 'float': Return a raw JSON number with decimals\n"
             "   - 'date': Return the date formatted STRICTLY as YYYY-MM-DD\n"
             "4. If a value cannot be found or extracted from the text, assign it a JSON null value.\n"
-            "5. Return ONLY the raw JSON block. No markdown backticks, no markdown code formatting, no chat explanations."
+            "5. Return ONLY the raw JSON block."
         )
 
         user_content = f"Text to extract from: {payload.text}\nRequested Schema Format: {json.dumps(payload.schema)}"
 
-        # Call the LLM with JSON configurations enabled
-        response = model.generate_content(
-            [system_instruction, user_content],
-            generation_config={"response_mime_type": "application/json"}
+        # Make an OpenAI-compatible call through AIPipe 
+        # Using gpt-4o-mini as a robust, cheap option supported by standard proxies
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[
+                {"role": "system", "content": system_instruction},
+                {"role": "user", "content": user_content}
+            ],
+            response_format={"type": "json_object"} # Forces strict JSON format
         )
 
-        # Parse the output string straight into a Python dictionary/JSON structure
-        extracted_json = json.loads(response.text.strip())
+        # Extract content text safely
+        output_text = response.choices[0].message.content
+        extracted_json = json.loads(output_text.strip())
         
         return extracted_json
 
     except Exception as e:
-        # Fallback in case of processing error: Return the requested keys mapped to null
+        # Fallback dictionary of null values matching keys if an extraction step breaks
         fallback = {key: None for key in payload.schema.keys()}
         return fallback
