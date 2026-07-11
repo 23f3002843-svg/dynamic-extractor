@@ -39,6 +39,7 @@ async def dynamic_extract(payload: ExtractRequest):
             "   - 'integer': Return a raw JSON number without decimals\n"
             "   - 'float': Return a raw JSON number with decimals\n"
             "   - 'date': Return the date formatted STRICTLY as YYYY-MM-DD\n"
+            "   - 'time': Return the time formatted STRICTLY as HH:MM (24-hour format, e.g., '08:15')\n"
             "4. If a value cannot be found or extracted from the text, assign it a JSON null value.\n"
             "5. Return ONLY the raw JSON block."
         )
